@@ -23,8 +23,8 @@ min_operating_temperature = 253.15 # K
 importance_operating_temperature = 0.003
 importance_heat_capacity = 1.
 
-population_size = 100
-n_generations = 10
+population_size = 400
+n_generations = 50
 
 
 CACTUS = "https://cactus.nci.nih.gov/chemical/structure/{0}/{1}"
@@ -46,6 +46,10 @@ def score_temperature(Tb): ## Higher is worse
     return (Tb - min_operating_temperature) ** 2 * importance_operating_temperature if Tb > min_operating_temperature else 0
 
 def score_molecule(smiles_arr):
+
+    if smiles_arr == []:
+        return 1e6, -1e6
+
     smiles = "".join(smiles_arr)
     try:
         mol = Chem.MolFromSmiles(smiles)
@@ -57,7 +61,7 @@ def score_molecule(smiles_arr):
     Tb, Cp_ig = get_joback_tb_cpig(smiles)
     return (
         score_temperature(Tb), # Higher is worse
-        Cp_ig * importance_heat_capacity # Lower is worse
+        Cp_ig * importance_heat_capacity if Cp_ig > 0 else -1e6# Lower is worse
     )
 
 
@@ -94,17 +98,25 @@ allowed_atoms = [
 ]
 
 def random_smiles():
-    return random.choice([["F", "C", "C"], ["Cl", "C", "O"], ["N", "C", "C", "O"]])
+    return random.choice([["C", "C", "C"], ["Cl", "C", "O"], ["N", "C", "C", "O"]])
 
 
-def replace_one_atom(individual):
-    index = random.randint(0, len(individual) - 1)
-    individual[index] = random.choice(allowed_atoms)
+def add_replace_one_atom(individual):
+    match random.choice([0, 1, 2]):
+        case 0:
+            index = random.randint(0, len(individual) - 1)
+            individual[index] = random.choice(allowed_atoms)
+        case 1:
+            individual.append(random.choice(allowed_atoms)) # should in theory add it in the middle... but...
+        case 2:
+            index = random.randint(0, len(individual) - 1)
+            del individual[index]
     return individual
 
 def remove_unfit(pop):
     final_pop = []
     for ind in pop:
+
         if abs(ind.fitness.values[0]) < 1e6 and abs(ind.fitness.values[1]) < 1e6:
             final_pop.append(ind)
     return final_pop
@@ -127,7 +139,7 @@ toolbox.register("attr_smiles", random_smiles)
 toolbox.register("individual", tools.initRepeat, creator.Individual, toolbox.attr_smiles, n=1)
 toolbox.register("population", tools.initRepeat, list, toolbox.individual)
 toolbox.register("mate", tools.cxUniform, indpb=0.2)
-toolbox.register("mutate", replace_one_atom)#, indpb=0.2)
+toolbox.register("mutate", add_replace_one_atom)#, indpb=0.2)
 toolbox.register("remove_unfit", remove_unfit)
 toolbox.register("select", my_best_individuals)
 toolbox.register("evaluate", score_molecule)
@@ -147,7 +159,7 @@ for gen in range(n_generations):
     offspring = toolbox.clone(population)
 
     for child1, child2 in zip(offspring[::2], offspring[1::2]):
-        if random.random() < 0.5:
+        if random.random() < 0.2:
             logger.info(f"Mating {child1} with {child2}")
             toolbox.mate(child1, child2)
             logger.info(f"Gave {child1} and {child2}")
@@ -156,7 +168,7 @@ for gen in range(n_generations):
             child2.fitness.values = toolbox.evaluate(child2)
 
     for mutant in offspring:
-        if random.random() < 0.2:
+        if random.random() < 0.1:
             logger.info(f"Mutating {mutant}")
             mutant = toolbox.mutate(mutant)
             logger.info(f"Gave {mutant}")
@@ -169,12 +181,24 @@ for gen in range(n_generations):
         population = toolbox.select(population, len(population)-10)
 
 
+best_molecules = my_best_individuals(population, len(population))
 
-
-
-best_molecules = my_best_individuals(population, 3)
 print("Best molecules:")
+considered_already = set()
+count = 0
 for b in best_molecules:
+    if count > 10:
+        break
     smiles = "".join(b)
+    if smiles in considered_already:
+        continue
+    count += 1
+    considered_already.add(smiles)
+    try:
+        iupac_name = smiles_to_iupac(smiles).capitalize().replace("/n", "")
+    except:
+        iupac_name = "Unknown"
+
     tb, cp = get_joback_tb_cpig(smiles)
-    print(f"{b} ({smiles_to_iupac(smiles).capitalize()}), fitness_values: {b.fitness.values}, Tb: {tb} K, Cp: {cp} J/mol/K")
+
+    print(f"{b} ({iupac_name}), fitness_values: {b.fitness.values}, Tb: {tb:.2f} K, Cp: {cp:.2f} J/mol/K")
